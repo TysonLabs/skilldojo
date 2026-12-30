@@ -672,7 +672,7 @@ test("leaving Home drops a quest round that is still loading", async () => {
   for (const [kind, focus, leave, view] of [["math", "mul", "openSpelling", "spelling-pick"], ["spelling", "mixed", "openMath", "math-pick"], ["math", "mul", "openPlay", "play-pick"], ["math", "mul", "openTables", "tables-pick"]]) {
     const { game } = loadGame();
     game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
-    const q = { id: 1, idx: 0, kind, focus, grade: 3, label: "Quest", done: false };
+    const q = { id: 1, idx: 0, kind, focus, grade: 2, label: "Quest", done: false }; // picked before a regrade
     game.quests = questDay("2026-09-28", q);
     game.loadQuests = async () => true;
     let reply;
@@ -686,6 +686,7 @@ test("leaving Home drops a quest round that is still loading", async () => {
     reply({ round_id: "r1", sheet_id: "s1", questions: [{ prompt: "1 × 2" }], words: [{ word: "cat", sentence: "The cat sat.", clue: "pet" }] });
     await tap;
     assert.equal(game.view, view, `${leave} must stay on screen`);
+    assert.deepEqual([game.grade, game.spellingGrade], [3, 3], "the quest's grade must not carry over");
   }
 });
 

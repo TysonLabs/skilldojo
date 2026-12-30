@@ -224,6 +224,14 @@ function dojo() {
     dropPendingStart() {
       this.roundSeq += 1;
       this.busy = false;
+      this.useChildGrade();
+    },
+    // A quest or a kata may play at another grade; that must not carry over
+    // to the next thing the child picks.
+    useChildGrade() {
+      if (!this.child) return;
+      this.grade = this.child.grade;
+      this.spellingGrade = this.child.grade;
     },
     openMath() {
       this.dropPendingStart();
@@ -869,12 +877,7 @@ function dojo() {
       this.activeBeginner = false;
       this.questions = [];
       this.answers = [];
-      // Training a kata from another grade must not change the child's
-      // grade or round length for the next thing they pick.
-      if (this.child) {
-        this.grade = this.child.grade;
-        this.spellingGrade = this.child.grade;
-      }
+      this.useChildGrade();
       this.count = defaultRoundLen();
       this.spellingCount = defaultRoundLen() > 10 ? 10 : 5;
       this.moveToTop();
