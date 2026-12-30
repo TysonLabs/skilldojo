@@ -4,6 +4,9 @@ function dojo() {
     view: "home",
     subject: "math",
     showPatterns: false,
+    quests: null, // today's three, for a signed-in child
+    questsError: "",
+    questsSeq: 0,
     holdPct: 0,
     holdTimer: null,
     hashStart: false,
@@ -84,7 +87,12 @@ function dojo() {
     // so the home screen can show their creature.
     init() {
       if (this.child && typeof this.loadKata === "function") this.loadKata();
+      if (this.child) this.loadQuests();
       window.addEventListener("blur", () => this.holdEnd());
+      // An iPad keeps Home open overnight; coming back shows today's quests.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && this.child && this.view === "home") this.loadQuests();
+      });
       if (this.hashStart) {
         this.hashStart = false;
         // Consume the hash so a reload or back does not start another round.
@@ -100,6 +108,96 @@ function dojo() {
     },
     goHome() {
       this.reset();
+      if (this.child) this.loadQuests();
+    },
+    // Daily quests: three picked by the server for today. A finished round
+    // completes a quest on the server; Home reloads them. Returns true when
+    // this call's answer is the one on screen: a slow older reply must not
+    // reopen a quest that a newer one shows as done.
+    async loadQuests() {
+      const seq = ++this.questsSeq;
+      try {
+        const res = await fetch("/api/quests/today", { headers: { Accept: "application/json" } });
+        const data = await res.json().catch(() => ({}));
+        if (seq !== this.questsSeq) return false;
+        if (!res.ok) throw new Error(data.error || "Could not load today's quests.");
+        this.quests = data;
+        this.questsError = "";
+        return true;
+      } catch (e) {
+        if (seq === this.questsSeq) this.questsError = e.message;
+        return false;
+      }
+    },
+    nextQuest() {
+      if (!this.quests) return null;
+      return this.quests.quests.find((q) => !q.done) || null;
+    },
+    questState(q) {
+      if (q.done) return "done";
+      const next = this.nextQuest();
+      return next && next.id === q.id ? "now" : "locked";
+    },
+    async startQuest(q) {
+      // Quests go in order: only the glowing one starts.
+      if (!q || this.busy || this.questState(q) !== "now") return;
+      this.error = "";
+      // Check with the server first: the day may have changed, or the words
+      // to review may be rescued already, since Home was drawn.
+      const seq = this.roundSeq;
+      this.busy = true;
+      const fresh = await this.loadQuests();
+      if (seq !== this.roundSeq) return; // the child moved on while this loaded
+      this.busy = false;
+      if (!fresh) return;
+      q = this.quests.quests.find((x) => x.id === q.id);
+      if (!q || this.questState(q) !== "now") {
+        this.error = "Your quests changed. Try the glowing one!";
+        return;
+      }
+      // The quest was picked at a grade; play it there even if the profile
+      // grade changed today, since only a round at that grade completes it.
+      const grade = q.grade || (this.child ? this.child.grade : this.grade);
+      this.grade = grade;
+      this.spellingGrade = grade;
+      if (q.kind === "math" && q.focus === "tables") {
+        this.tableOrdered = true;
+        await this.pickTable(q.table);
+      } else if (q.kind === "math") {
+        await this.pickMath(q.focus);
+      } else {
+        await this.pickSpelling(q.focus);
+      }
+    },
+    // Buddy voice: the home creature speaks for itself. Cute designs are
+    // bubbly; cool designs are short. Everything else stays factual.
+    // The buddy is the home creature, or the round's first creature on a
+    // results screen (the home list may not know about it yet).
+    buddy() {
+      const hero = this.heroKata();
+      if (hero) return hero;
+      const touched = typeof this.rewardCreatures === "function" ? this.rewardCreatures() : [];
+      return touched.length ? touched[0] : null;
+    },
+    buddyVibe() {
+      const k = this.buddy();
+      const d = k && typeof kataDesign === "function" ? kataDesign(k.id) : null;
+      return d && d.vibe === "cool" ? "cool" : "cute";
+    },
+    buddySays() {
+      const cool = this.buddyVibe() === "cool";
+      if (this.quests && this.quests.all_done) return cool ? "All three done. Respect." : "We did all three quests! 🎉";
+      const q = this.nextQuest();
+      if (q) return cool ? `${q.label}. Let's go.` : `Let's do ${q.label.toLowerCase()} today!`;
+      if (this.kata && this.kata.review_due > 0) return cool ? "Some words got away. Rescue them." : "Some words are waiting for you!";
+      return cool ? "Pick something. I'm ready." : "What should we train today?";
+    },
+    buddyReacts(percent) {
+      const cool = this.buddyVibe() === "cool";
+      if (percent === 100) return cool ? "Flawless." : "PERFECT! I feel amazing!";
+      if (percent >= 80) return cool ? "Strong work." : "Wow! I feel stronger!";
+      if (percent >= 60) return cool ? "Good. Again?" : "Nice! Let's go again!";
+      return cool ? "Tough one. We'll get it." : "That was hard. I'm still with you!";
     },
     // Anonymous grade picker on the home screen; one grade for both dojos.
     setGrade(g) {
@@ -107,18 +205,26 @@ function dojo() {
       this.spellingGrade = g;
       this.spellingFocus = "mixed";
     },
+    // A round still loading must not open over the screen the child chose.
+    dropPendingStart() {
+      this.roundSeq += 1;
+      this.busy = false;
+    },
     openMath() {
+      this.dropPendingStart();
       this.subject = "math";
       this.error = "";
       this.view = "math-pick";
       this.moveToTop("#math-pick-heading");
     },
     openTables() {
+      this.dropPendingStart();
       this.error = "";
       this.view = "tables-pick";
       this.moveToTop("#tables-pick-heading");
     },
     openSpelling() {
+      this.dropPendingStart();
       this.subject = "spelling";
       this.error = "";
       this.showPatterns = false;
@@ -126,6 +232,7 @@ function dojo() {
       this.moveToTop("#spelling-pick-heading");
     },
     openPlay() {
+      this.dropPendingStart();
       this.error = "";
       this.view = "play-pick";
       this.moveToTop("#play-pick-heading");
@@ -358,6 +465,7 @@ function dojo() {
       try {
         if (this.roundId) {
           const data = await this.post("/api/round/finish", { round_id: this.roundId, answers: this.answers });
+          if (this.child) this.loadQuests(); // the finish may have completed a quest, even if the child already went Home
           if (seq !== this.roundSeq) return; // quit while grading: stay Home
           this.report = { results: data.results, score: data.score, total: data.total, percent: data.percent };
           this.reward = data.reward;
@@ -369,6 +477,7 @@ function dojo() {
         }
         this.view = "math-results";
         this.moveToTop("#math-results-heading");
+        if (this.child && typeof this.loadKata === "function") this.loadKata();
         if (this.report.percent === 100) confettiBurst();
       } catch (e) {
         if (seq === this.roundSeq) this.error = e.message;
@@ -592,9 +701,11 @@ function dojo() {
       const seq = this.roundSeq;
       try {
         const data = await this.post("/api/round/finish", { round_id: this.roundId, guesses: this.guessLog });
+        if (this.child) this.loadQuests();
         if (seq !== this.roundSeq) return false; // quit while saving: stay Home
         this.reward = data.reward;
         if (typeof this.loadBattleCredits === "function") this.loadBattleCredits();
+        if (typeof this.loadKata === "function") this.loadKata();
         this.spellingScore = data.score;
         this.spellingResults = data.word_results.map(({ word, won }) => ({ word, won }));
         return true;
