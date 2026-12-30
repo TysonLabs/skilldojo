@@ -17,6 +17,9 @@ import (
 	"github.com/tgeorge06/skilldojo/internal/sheet"
 )
 
+// wrongGuess is a real try that misses the word.
+var wrongGuess = []curriculum.Guess{{Kind: "word", Value: "zz"}}
+
 type fakeSources struct {
 	missed  int
 	history []ost.Summary
@@ -139,7 +142,7 @@ func TestRoundsCompleteQuestsAndTheThirdReveals(t *testing.T) {
 			}
 		} else {
 			for range start.Words {
-				fin.Guesses = append(fin.Guesses, nil)
+				fin.Guesses = append(fin.Guesses, wrongGuess)
 			}
 		}
 		resp, err := e.prog.Finish(e.ctx, e.child, fin, at.Add(time.Minute))
@@ -240,7 +243,7 @@ func TestRoundCrossingMidnightCompletesItsOwnDay(t *testing.T) {
 	}
 	fin := progress.FinishRequest{RoundID: "midnight-1"}
 	for range start.Words {
-		fin.Guesses = append(fin.Guesses, nil)
+		fin.Guesses = append(fin.Guesses, wrongGuess)
 	}
 	if _, err := e.prog.Finish(e.ctx, e.child, fin, lateNight.Add(5*time.Minute)); err != nil { // 12:03 am
 		t.Fatal(err)
@@ -252,5 +255,71 @@ func TestRoundCrossingMidnightCompletesItsOwnDay(t *testing.T) {
 	today, _ := e.store.Today(e.ctx, e.child, lateNight.Add(5*time.Minute))
 	if today.Day == yesterday.Day || today.Quests[1].Done {
 		t.Fatalf("the new day starts fresh: %+v", today)
+	}
+}
+
+func TestQuestNeedsMostQuestionsTried(t *testing.T) {
+	e := newEnv(t, fakeSources{})
+	now := time.Date(2026, 9, 28, 20, 0, 0, 0, time.UTC)
+	d, err := e.store.Today(e.ctx, e.child, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := d.Quests[0]
+	for _, c := range []struct {
+		id    string
+		tried int
+		done  bool
+	}{{"tried-none", 0, false}, {"tried-half", 5, false}, {"tried-most", 6, true}} {
+		start, err := e.prog.Start(e.ctx, e.child, progress.StartRequest{RoundID: c.id, Kind: "math", Ops: []string{q.Focus}, Grade: 3, Count: q.Count}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers := make([]string, len(start.Questions))
+		for i := range c.tried {
+			answers[i] = "999999" // wrong, but tried
+		}
+		if _, err := e.prog.Finish(e.ctx, e.child, progress.FinishRequest{RoundID: c.id, Answers: answers}, now); err != nil {
+			t.Fatal(err)
+		}
+		after, err := e.store.Today(e.ctx, e.child, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Quests[0].Done != c.done {
+			t.Errorf("%d of %d tried: done = %v, want %v", c.tried, len(answers), after.Quests[0].Done, c.done)
+		}
+	}
+}
+
+func TestReviewQuestBecomesAMixWhenNothingIsLeft(t *testing.T) {
+	src := &fakeSources{missed: 1}
+	e := newEnv(t, src)
+	now := time.Date(2026, 9, 28, 20, 0, 0, 0, time.UTC)
+	if d, err := e.store.Today(e.ctx, e.child, now); err != nil || d.Quests[1].Focus != "review" {
+		t.Fatalf("want a review quest: %+v %v", d, err)
+	}
+	src.missed = 0 // rescued through another kind of round
+	d, err := e.store.Today(e.ctx, e.child, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := d.Quests[1]
+	if q.Focus != "mixed" || q.Label != "Rescue 5 words" {
+		t.Fatalf("an empty review should be offered as a mix: %+v", q)
+	}
+	start, err := e.prog.Start(e.ctx, e.child, progress.StartRequest{RoundID: "review-as-mix", Kind: q.Kind, Focus: q.Focus, Grade: q.Grade, Count: q.Count}, now)
+	if err != nil {
+		t.Fatalf("the offered quest must start: %v", err)
+	}
+	fin := progress.FinishRequest{RoundID: "review-as-mix"}
+	for range start.Words {
+		fin.Guesses = append(fin.Guesses, wrongGuess)
+	}
+	if _, err := e.prog.Finish(e.ctx, e.child, fin, now); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := e.store.Today(e.ctx, e.child, now); !after.Quests[1].Done {
+		t.Fatalf("the mix should complete the review quest: %+v", after.Quests)
 	}
 }

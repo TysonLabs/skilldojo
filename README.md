@@ -7,7 +7,7 @@ math worksheets or play Word Rescue, a friendly letter-guessing spelling game.
 Practice needs no login and no account: math answers live only in server
 memory and spelling words are bundled into the offline app. Parents can
 optionally sign in with an email link to add nickname-only child profiles,
-which is the foundation for progress and the game layer
+which keep progress, creatures and daily quests
 ([docs/game-layer-plan.md](docs/game-layer-plan.md)). No tracking, no ads. 🙂
 
 ![SkillDojo setup screen](docs/screenshot.png)
@@ -65,6 +65,21 @@ play. The 176 deduplicated recordings keep playback fast on low-end devices.
 
 The research basis, content criteria, data roadmap, and educator-review status
 are documented in [docs/spelling-curriculum.md](docs/spelling-curriculum.md).
+
+### Daily quests (signed-in children)
+
+Home shows three quests a day, picked by the server for the child's grade: a
+math quest (from the weakest practice-test area the dojo can drill, else a
+rotation), a spelling quest (words the child keeps missing, else a mix), and
+times tables or sight words. They are played in order.
+
+- Any finished round that matches a quest completes it, at the quest's grade
+  and with more than half of the questions tried. Wrong answers count as tries.
+- A round belongs to the day it was started, in the family's timezone.
+- If no missed words are left, the review quest becomes a mix.
+- Finishing all three adds two colors to a creature the child has not found.
+
+The home creature is a buddy that suggests the next quest and reacts to scores.
 
 ### Practice tests (parents)
 

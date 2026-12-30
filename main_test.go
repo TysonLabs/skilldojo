@@ -927,7 +927,7 @@ func TestQuestsEndpoint(t *testing.T) {
 	json.Unmarshal([]byte(page), &start)
 	var guesses []string
 	for range start.Words {
-		guesses = append(guesses, "[]")
+		guesses = append(guesses, `[{"kind":"word","value":"zz"}]`)
 	}
 	res, page = e.postJSON(t, c, "/api/round/finish", `{"round_id":"quest-round-1","guesses":[`+strings.Join(guesses, ",")+`]}`)
 	if res.StatusCode != http.StatusOK {

@@ -6,6 +6,7 @@ function dojo() {
     showPatterns: false,
     quests: null, // today's three, for a signed-in child
     questsError: "",
+    questsSeq: 0,
     holdPct: 0,
     holdTimer: null,
     hashStart: false,
@@ -88,6 +89,10 @@ function dojo() {
       if (this.child && typeof this.loadKata === "function") this.loadKata();
       if (this.child) this.loadQuests();
       window.addEventListener("blur", () => this.holdEnd());
+      // An iPad keeps Home open overnight; coming back shows today's quests.
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && this.child && this.view === "home") this.loadQuests();
+      });
       if (this.hashStart) {
         this.hashStart = false;
         // Consume the hash so a reload or back does not start another round.
@@ -106,16 +111,22 @@ function dojo() {
       if (this.child) this.loadQuests();
     },
     // Daily quests: three picked by the server for today. A finished round
-    // completes a quest on the server; Home reloads them.
+    // completes a quest on the server; Home reloads them. Returns true when
+    // this call's answer is the one on screen: a slow older reply must not
+    // reopen a quest that a newer one shows as done.
     async loadQuests() {
+      const seq = ++this.questsSeq;
       try {
         const res = await fetch("/api/quests/today", { headers: { Accept: "application/json" } });
         const data = await res.json().catch(() => ({}));
+        if (seq !== this.questsSeq) return false;
         if (!res.ok) throw new Error(data.error || "Could not load today's quests.");
         this.quests = data;
         this.questsError = "";
+        return true;
       } catch (e) {
-        this.questsError = e.message;
+        if (seq === this.questsSeq) this.questsError = e.message;
+        return false;
       }
     },
     nextQuest() {
@@ -131,6 +142,19 @@ function dojo() {
       // Quests go in order: only the glowing one starts.
       if (!q || this.busy || this.questState(q) !== "now") return;
       this.error = "";
+      // Check with the server first: the day may have changed, or the words
+      // to review may be rescued already, since Home was drawn.
+      const seq = this.roundSeq;
+      this.busy = true;
+      const fresh = await this.loadQuests();
+      if (seq !== this.roundSeq) return; // the child moved on while this loaded
+      this.busy = false;
+      if (!fresh || this.view !== "home") return;
+      q = this.quests.quests.find((x) => x.id === q.id);
+      if (!q || this.questState(q) !== "now") {
+        this.error = "Your quests changed. Try the glowing one!";
+        return;
+      }
       // The quest was picked at a grade; play it there even if the profile
       // grade changed today, since only a round at that grade completes it.
       const grade = q.grade || (this.child ? this.child.grade : this.grade);

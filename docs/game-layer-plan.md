@@ -88,6 +88,9 @@ creature_state  (account_id, child_id, creature_id, state, fills, updated_at,
 page_state      (account_id, child_id, page_id, filled_mask, updated_at,
                  PRIMARY KEY (child_id, page_id))
 mosaic_weeks    (account_id, child_id, week_key, cells, PRIMARY KEY (child_id, week_key))
+quests          (id, account_id, child_id, day, idx, kind, focus, tbl, grade, count,
+                 label, reason, round_id, done_at, reveal_json,
+                 UNIQUE (child_id, day, idx))
 battles         (id, account_id, child_id, state_json, created_at, finished_at)
 recap_sends     (account_id, week_key, claimed_at, sent_at, PRIMARY KEY (account_id, week_key))
 ```
@@ -128,6 +131,7 @@ body parsing*; the cap per endpoint is listed.
 | `POST /api/children/{id}/select` | | Sets `sessions.active_child_id`. |
 | `POST /api/round/start` | 2 KiB | `{round_id, kind, skill_id, grade, count}`. For spelling, server picks the words (same three strategies as `selectSpellingWords`, moved to Go) and returns them; for math it wraps the existing `/api/sheet`. |
 | `POST /api/round/finish` | 16 KiB | Math: `{round_id, answers}`. Spelling: `{round_id, guesses: [[letters...], ...]}`. Server grades, writes `rounds` + `round_items`, updates `skill_progress`, computes rewards, returns the reward payload. Idempotent on `round_id`. |
+| `GET /api/quests/today` | | The active child's three quests for their local day, created on the first call. |
 | `GET /api/kata/index` | | Roster merged with `creature_state` for the active child. |
 | `POST /api/battle/start` | 1 KiB | Requires an unspent battle credit from a finished round. |
 | `POST /api/battle/turn` | 2 KiB | `{battle_id, answer}`. Server grades, applies damage, returns new state. |
@@ -209,7 +213,7 @@ Index states per child, computed server-side from `creature_state` and
 | State | Rule | Shown as |
 |---|---|---|
 | unknown | no rounds in skill | outline silhouette, `hint_vague` |
-| seen | at least one round started | outline, `hint_specific`, Train here |
+| seen | at least one question tried, or revealed by finishing the day's three quests | outline, `hint_specific`, Train here |
 | caught | `fills >= regions` | full color, Train here |
 | evolved | mastery rule in section 4 | evolved form, badge |
 

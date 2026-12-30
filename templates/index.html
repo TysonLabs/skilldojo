@@ -80,6 +80,7 @@
           <template x-if="quests.all_done && !quests.reveal">
             <p class="font-bold">All done for today! Come back tomorrow for three new quests.</p>
           </template>
+          <p x-show="nextQuest()" x-cloak class="kid-hero-hint">Try more than half of the questions to finish a quest.</p>
           <button x-show="nextQuest()" x-cloak type="button" @click="startQuest(nextQuest())" :disabled="busy" class="kid-tile kid-tile-play justify-center"><span class="kid-tile-emoji" aria-hidden="true">▶️</span><span x-text="nextQuest() ? 'Play quest ' + (nextQuest().idx + 1) : ''"></span></button>
         </section>
       </template>
