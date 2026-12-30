@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/db"
-	"github.com/tgeorge06/skilldojo/internal/mail"
+	"github.com/TysonLabs/skilldojo/internal/db"
+	"github.com/TysonLabs/skilldojo/internal/mail"
 )
 
 // captureMailer records outbound mail so tests can pull the magic link.

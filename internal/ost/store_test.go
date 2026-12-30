@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/db"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/db"
 )
 
 func TestAnalyzeFlagsWeakCategoriesAndWeightsRecentAttempts(t *testing.T) {

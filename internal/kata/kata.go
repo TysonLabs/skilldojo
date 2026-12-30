@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/curriculum"
-	"github.com/tgeorge06/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/curriculum"
+	"github.com/TysonLabs/skilldojo/internal/progress"
 )
 
 //go:embed kata.json

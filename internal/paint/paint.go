@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/progress"
-	"github.com/tgeorge06/skilldojo/internal/sheet"
+	"github.com/TysonLabs/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/sheet"
 )
 
 //go:embed mosaics.json

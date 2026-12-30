@@ -5,7 +5,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/tgeorge06/skilldojo/internal/battle"
+	"github.com/TysonLabs/skilldojo/internal/battle"
 )
 
 func (s *server) battlesEnabled(w http.ResponseWriter) bool {

@@ -5,7 +5,7 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/tgeorge06/skilldojo/internal/paint"
+	"github.com/TysonLabs/skilldojo/internal/paint"
 )
 
 func (s *server) handleMosaicWeek(w http.ResponseWriter, r *http.Request) {

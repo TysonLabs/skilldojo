@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/curriculum"
-	"github.com/tgeorge06/skilldojo/internal/sheet"
+	"github.com/TysonLabs/skilldojo/internal/curriculum"
+	"github.com/TysonLabs/skilldojo/internal/sheet"
 )
 
 var (

@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/ost"
-	"github.com/tgeorge06/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/ost"
+	"github.com/TysonLabs/skilldojo/internal/progress"
 )
 
 // Practice tests (Ohio's State Tests style) live behind the parent portal:

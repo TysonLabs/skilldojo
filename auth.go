@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/mail"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/mail"
 )
 
 const sessionCookie = "sd_session"

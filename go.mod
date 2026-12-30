@@ -1,4 +1,4 @@
-module github.com/tgeorge06/skilldojo
+module github.com/TysonLabs/skilldojo
 
 go 1.26.4
 

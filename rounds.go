@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/progress"
 )
 
 // activeChild resolves the session's selected child for round endpoints.

@@ -20,17 +20,17 @@ import (
 	"time"
 	_ "time/tzdata" // Fly's base image has no zoneinfo; embed it.
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/battle"
-	"github.com/tgeorge06/skilldojo/internal/curriculum"
-	"github.com/tgeorge06/skilldojo/internal/db"
-	"github.com/tgeorge06/skilldojo/internal/kata"
-	"github.com/tgeorge06/skilldojo/internal/mail"
-	"github.com/tgeorge06/skilldojo/internal/ost"
-	"github.com/tgeorge06/skilldojo/internal/paint"
-	"github.com/tgeorge06/skilldojo/internal/progress"
-	"github.com/tgeorge06/skilldojo/internal/quest"
-	"github.com/tgeorge06/skilldojo/internal/sheet"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/battle"
+	"github.com/TysonLabs/skilldojo/internal/curriculum"
+	"github.com/TysonLabs/skilldojo/internal/db"
+	"github.com/TysonLabs/skilldojo/internal/kata"
+	"github.com/TysonLabs/skilldojo/internal/mail"
+	"github.com/TysonLabs/skilldojo/internal/ost"
+	"github.com/TysonLabs/skilldojo/internal/paint"
+	"github.com/TysonLabs/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/quest"
+	"github.com/TysonLabs/skilldojo/internal/sheet"
 )
 
 //go:embed templates

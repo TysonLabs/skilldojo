@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/curriculum"
-	"github.com/tgeorge06/skilldojo/internal/db"
-	"github.com/tgeorge06/skilldojo/internal/kata"
-	"github.com/tgeorge06/skilldojo/internal/ost"
-	"github.com/tgeorge06/skilldojo/internal/progress"
-	"github.com/tgeorge06/skilldojo/internal/sheet"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/curriculum"
+	"github.com/TysonLabs/skilldojo/internal/db"
+	"github.com/TysonLabs/skilldojo/internal/kata"
+	"github.com/TysonLabs/skilldojo/internal/ost"
+	"github.com/TysonLabs/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/sheet"
 )
 
 type fakeSources struct {
