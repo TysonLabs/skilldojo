@@ -316,11 +316,12 @@ func (s *server) render(w http.ResponseWriter, name string, data any) {
 }
 
 type newSheetRequest struct {
-	Ops     []string `json:"ops"`
-	Grade   int      `json:"grade"`
-	Count   int      `json:"count"`
-	Table   int      `json:"table,omitempty"`   // times-table practice: ops must be ["tables"]
-	Ordered bool     `json:"ordered,omitempty"` // 1×t .. 12×t in order, else mixed
+	Ops       []string        `json:"ops"`
+	Grade     int             `json:"grade"`
+	Count     int             `json:"count"`
+	Table     int             `json:"table,omitempty"` // times-table practice: ops must be ["tables"]
+	TableMode sheet.TableMode `json:"table_mode,omitempty"`
+	Ordered   bool            `json:"ordered,omitempty"` // ascending factors, else mixed
 }
 
 // isTables reports whether a request asks for times-table practice.
@@ -339,9 +340,9 @@ func (s *server) handleNewSheet(w http.ResponseWriter, r *http.Request) {
 	var sh *sheet.Sheet
 	var err error
 	if isTables(req.Ops) {
-		sh, err = sheet.GenerateTable(req.Table, req.Count, req.Ordered, req.Grade)
-	} else if req.Table != 0 || req.Ordered {
-		err = errors.New(`table and ordered apply only when ops is ["tables"]`)
+		sh, err = sheet.GenerateTableMode(req.Table, req.Count, req.Ordered, req.Grade, req.TableMode)
+	} else if req.Table != 0 || req.Ordered || req.TableMode != "" {
+		err = errors.New(`table, ordered, and table_mode apply only when ops is ["tables"]`)
 	} else {
 		sh, err = sheet.Generate(req.Ops, req.Grade, req.Count)
 	}

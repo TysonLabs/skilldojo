@@ -64,14 +64,15 @@ func New(db *sql.DB, cur *curriculum.Curriculum, sheets *sheet.Store) *Store {
 
 // StartRequest is what the client sends to open a round.
 type StartRequest struct {
-	RoundID string   `json:"round_id"`
-	Kind    string   `json:"kind"`
-	Focus   string   `json:"focus"` // spelling: skill id, "mixed", "sight-words", "review"
-	Ops     []string `json:"ops"`   // math; ["tables"] with Table set is times-table practice
-	Grade   int      `json:"grade"`
-	Count   int      `json:"count"`
-	Table   int      `json:"table,omitempty"`
-	Ordered bool     `json:"ordered,omitempty"`
+	RoundID   string          `json:"round_id"`
+	Kind      string          `json:"kind"`
+	Focus     string          `json:"focus"` // spelling: skill id, "mixed", "sight-words", "review"
+	Ops       []string        `json:"ops"`   // math; ["tables"] with Table set is times-table practice
+	Grade     int             `json:"grade"`
+	Count     int             `json:"count"`
+	Table     int             `json:"table,omitempty"`
+	TableMode sheet.TableMode `json:"table_mode,omitempty"`
+	Ordered   bool            `json:"ordered,omitempty"`
 }
 
 // StartResponse carries the material for the round. Math answers stay on
@@ -213,7 +214,7 @@ func (s *Store) Start(ctx context.Context, child Child, req StartRequest, now ti
 	}
 	// The parent's round length is a rule, not a suggestion: the client
 	// cannot ask for a longer or shorter round than the profile allows.
-	// Times tables are always a full table (12 or 24).
+	// Times tables have their own lengths (4, 12 or 24).
 	if child.RoundLen > 0 {
 		tables := req.Kind == KindMath && len(req.Ops) == 1 && req.Ops[0] == "tables"
 		want := child.RoundLen
@@ -226,8 +227,8 @@ func (s *Store) Start(ctx context.Context, child Child, req StartRequest, now ti
 	}
 	var resp StartResponse
 	var err error
-	if req.Kind == KindSpelling && (req.Table != 0 || req.Ordered || len(req.Ops) > 0) {
-		return StartResponse{}, fmt.Errorf("%w: ops, table, and ordered apply to math rounds only", ErrBadRequest)
+	if req.Kind == KindSpelling && (req.Table != 0 || req.Ordered || req.TableMode != "" || len(req.Ops) > 0) {
+		return StartResponse{}, fmt.Errorf("%w: ops, table, ordered, and table_mode apply to math rounds only", ErrBadRequest)
 	}
 	switch req.Kind {
 	case KindSpelling:
@@ -476,15 +477,19 @@ func (s *Store) startMath(ctx context.Context, child Child, req StartRequest, no
 	var err error
 	focus := strings.Join(req.Ops, ",")
 	if len(req.Ops) == 1 && req.Ops[0] == "tables" {
-		sh, err = sheet.GenerateTable(req.Table, req.Count, req.Ordered, req.Grade)
+		sh, err = sheet.GenerateTableMode(req.Table, req.Count, req.Ordered, req.Grade, req.TableMode)
 		focus = fmt.Sprintf("tables:%d", req.Table)
-	} else if req.Table != 0 || req.Ordered {
-		err = errors.New(`table and ordered apply only when ops is ["tables"]`)
+	} else if req.Table != 0 || req.Ordered || req.TableMode != "" {
+		err = errors.New(`table, ordered, and table_mode apply only when ops is ["tables"]`)
 	} else {
 		sh, err = sheet.Generate(req.Ops, req.Grade, req.Count)
 	}
 	if err != nil {
 		return StartResponse{}, fmt.Errorf("%w: %v", ErrBadRequest, err)
+	}
+	var mode sheet.TableMode
+	if req.TableMode == sheet.TableModeBeginner {
+		mode = req.TableMode
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -492,9 +497,9 @@ func (s *Store) startMath(ctx context.Context, child Child, req StartRequest, no
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO rounds (id, account_id, child_id, kind, focus, grade, child_grade, sheet_id, started_at)
-		 VALUES (?, ?, ?, 'math', ?, ?, ?, ?, ?)`,
-		req.RoundID, child.AccountID, child.ChildID, focus, req.Grade, child.Grade, sh.ID, ts(now)); err != nil {
+		`INSERT INTO rounds (id, account_id, child_id, kind, focus, grade, child_grade, sheet_id, started_at, table_mode)
+		 VALUES (?, ?, ?, 'math', ?, ?, ?, ?, ?, ?)`,
+		req.RoundID, child.AccountID, child.ChildID, focus, req.Grade, child.Grade, sh.ID, ts(now), mode); err != nil {
 		return StartResponse{}, err
 	}
 	for i, q := range sh.Questions {
@@ -542,11 +547,12 @@ func (s *Store) Finish(ctx context.Context, child Child, req FinishRequest, now 
 
 	var kind string
 	var grade, childGrade int
+	var mode sheet.TableMode
 	var sheetID, finished, stored sql.NullString
 	err = tx.QueryRowContext(ctx,
-		`SELECT kind, grade, child_grade, sheet_id, finished_at, result_json FROM rounds
+		`SELECT kind, grade, child_grade, sheet_id, finished_at, result_json, table_mode FROM rounds
 		 WHERE id = ? AND account_id = ? AND child_id = ?`,
-		req.RoundID, child.AccountID, child.ChildID).Scan(&kind, &grade, &childGrade, &sheetID, &finished, &stored)
+		req.RoundID, child.AccountID, child.ChildID).Scan(&kind, &grade, &childGrade, &sheetID, &finished, &stored, &mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FinishResponse{}, ErrNotFound
 	}
@@ -636,9 +642,13 @@ func (s *Store) Finish(ctx context.Context, child Child, req FinishRequest, now 
 	}
 
 	today := localDate(now, child.Timezone)
-	evolved, err := s.updateMastery(ctx, tx, child, items, today, now)
-	if err != nil {
-		return FinishResponse{}, err
+	// The four anchor facts cannot establish or demote multiplication mastery.
+	var evolved []string
+	if mode != sheet.TableModeBeginner {
+		evolved, err = s.updateMastery(ctx, tx, child, items, today, now)
+		if err != nil {
+			return FinishResponse{}, err
+		}
 	}
 	resp.Reward = computeReward(items, childGrade, previouslyMissed)
 	resp.Reward.RoundID = req.RoundID

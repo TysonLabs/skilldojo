@@ -47,6 +47,71 @@ async function expect(cond, message) {
   if (!cond) problems.push(message);
 }
 
+async function beginnerTables(page) {
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 720 });
+  const button = (name) => page.getByRole("button", { name });
+  const modes = page.getByRole("group", { name: "Times table mode" });
+  const full = modes.getByRole("button", { name: /^Full table/ });
+  const beginner = modes.getByRole("button", { name: /^Beginner/ });
+  const prompt = page.locator("#math-prompt");
+  const pad = page.getByRole("group", { name: "Number pad" });
+  const counter = page.locator(".kid-pill:visible");
+
+  for (const mixed of [false, true]) {
+    await button(/^Math/).click();
+    await button(/Times tables/).click();
+    await expect(await full.getAttribute("aria-pressed") === "true", "full should be selected");
+    await expect(await beginner.getAttribute("aria-pressed") === "false", "beginner should be unselected");
+    await expect(await modes.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth), "mode buttons must fit at 320px");
+    await beginner.focus();
+    await beginner.press("Space");
+    await expect(await beginner.getAttribute("aria-pressed") === "true", "Space should select beginner");
+    await expect(await full.getAttribute("aria-pressed") === "false", "full should be unselected");
+    if (mixed) await button(/In order/).click();
+    await button("7 times table").click();
+    await prompt.waitFor({ timeout: 5000 });
+    await expect(await page.getByText("Beginner · 7s", { exact: true }).isVisible(), "beginner label");
+    await expect(await page.getByRole("progressbar").locator("i").count() === 4, "four progress dots");
+
+    const facts = mixed ? ["7 × 1", "2 × 7", "7 × 5", "10 × 7"] : ["1 × 7", "2 × 7", "5 × 7", "10 × 7"];
+    const played = [];
+    for (let i = 0; i < 4; i++) {
+      await expect(await counter.innerText() === `${i + 1}/4`, "beginner counter");
+      const fact = (await prompt.innerText()).replace(/ =$/, "");
+      const product = [7, 14, 35, 70][facts.indexOf(fact)];
+      await expect(mixed ? !!product : fact === facts[i], `unexpected beginner prompt: ${fact}`);
+      played.push(`${fact} = ${product}`);
+      const answer = mixed && i === 3 ? 71 : product;
+      for (const digit of String(answer || 0)) {
+        await pad.getByRole("button", { name: digit, exact: true }).click();
+      }
+      await pad.getByRole("button", { name: i === 3 ? "Finish" : "Next" }).click();
+    }
+    await expect(new Set(played).size === 4, "each anchor should occur once");
+    const heading = page.locator("#math-results-heading");
+    await heading.waitFor({ timeout: 5000 });
+    await expect(await heading.innerText() === (mixed ? "3 out of 4!" : "4 out of 4!"), "beginner score");
+    await expect(await page.getByText("Ready for the whole table?").isVisible() === !mixed, "perfect score invitation");
+    const details = page.locator("details:visible").filter({ hasText: "See my answers" });
+    if (!(await details.evaluate((el) => el.open))) await details.locator("summary").click();
+    const rows = await details.locator("li").allInnerTexts();
+    await expect(rows.length === 4 && played.every((fact, i) => rows[i].includes(fact)), "answer list in play order");
+    if (mixed) {
+      await expect(rows[3]?.includes("71"), "show the incorrect answer");
+      await expect(await button(/Try the full table/).isVisible(), "step up even after a mistake");
+      await button("Choose another table").click();
+      await expect(await beginner.getAttribute("aria-pressed") === "true", "keep beginner on return");
+    } else {
+      await button("Try the full table (12)").click();
+      await prompt.waitFor({ timeout: 5000 });
+      await expect(await counter.innerText() === "1/12" && await prompt.innerText() === "1 × 7 =", "step up to ordered 7s");
+    }
+    await page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: "Home" }).click();
+  }
+  await page.setViewportSize(viewport);
+}
+
 let browser;
 try {
   await waitForServer();
@@ -86,6 +151,8 @@ try {
   await page.getByRole("button", { name: /Skip/ }).click();
   await expect((await page.locator(".kid-pill:visible").innerText()) === "2/12", "skip should advance");
   await page.getByRole("button", { name: "Home", exact: true }).click();
+
+  await beginnerTables(page);
 
   await page.getByRole("button", { name: /^Spelling/ }).click();
   await page.getByRole("button", { name: /Smart mix/ }).click();
@@ -128,6 +195,8 @@ try {
   await parent.locator("#quests-heading").waitFor({ timeout: 5000 });
   await expect(await parent.locator("ol[aria-label=Quests] li").count() === 3, "home should list three quests");
   await expect(await parent.locator(".kid-node-now").count() === 1, "exactly one quest is next");
+
+  await beginnerTables(parent);
 
   // Signed in, a Word Rescue round goes through the server and earns a reward.
   await parent.getByRole("button", { name: /^Spelling/ }).click();

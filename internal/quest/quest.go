@@ -17,6 +17,7 @@ import (
 	"github.com/TysonLabs/skilldojo/internal/kata"
 	"github.com/TysonLabs/skilldojo/internal/ost"
 	"github.com/TysonLabs/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/sheet"
 )
 
 const tsLayout = "2006-01-02T15:04:05.000000000Z"
@@ -82,7 +83,7 @@ func (s *Store) Today(ctx context.Context, child progress.Child, now time.Time) 
 		return Day{}, err
 	}
 	if len(d.Quests) == 3 {
-		return d, nil
+		return s.playable(ctx, child, now, d)
 	}
 	picked, err := s.pick(ctx, child, now, day)
 	if err != nil {
@@ -98,8 +99,33 @@ func (s *Store) Today(ctx context.Context, child progress.Child, now time.Time) 
 			return Day{}, err
 		}
 	}
-	return s.load(ctx, child, day)
+	if d, err = s.load(ctx, child, day); err != nil {
+		return Day{}, err
+	}
+	return s.playable(ctx, child, now, d)
 }
+
+// playable turns an open review quest into a mix once no missed words are
+// left: the round API refuses an empty review, which would lock the rest of
+// the day. The stored row keeps its focus, and Matches accepts the mix.
+func (s *Store) playable(ctx context.Context, child progress.Child, now time.Time, d Day) (Day, error) {
+	for i := range d.Quests {
+		q := &d.Quests[i]
+		if q.Done || q.Focus != "review" {
+			continue
+		}
+		n, err := s.src.MissedCount(ctx, child, now)
+		if err != nil {
+			return Day{}, err
+		}
+		if n == 0 {
+			q.Focus, q.Label, q.Reason = "mixed", mixLabel(q.Count), "Listen and spell"
+		}
+	}
+	return d, nil
+}
+
+func mixLabel(count int) string { return fmt.Sprintf("Rescue %d words", count) }
 
 func (s *Store) load(ctx context.Context, child progress.Child, day string) (Day, error) {
 	rows, err := s.db.QueryContext(ctx,
@@ -178,7 +204,7 @@ func (s *Store) pick(ctx context.Context, child progress.Child, now time.Time, d
 	}
 
 	// Spelling: review if words are waiting, else a mix.
-	q2 := Quest{Kind: "spelling", Focus: "mixed", Grade: grade, Count: spellLen, Label: fmt.Sprintf("Rescue %d words", spellLen), Reason: "Listen and spell"}
+	q2 := Quest{Kind: "spelling", Focus: "mixed", Grade: grade, Count: spellLen, Label: mixLabel(spellLen), Reason: "Listen and spell"}
 	if n, err := s.src.MissedCount(ctx, child, now); err == nil && n > 0 {
 		q2 = Quest{Kind: "spelling", Focus: "review", Grade: grade, Count: spellLen, Label: "Words I keep missing", Reason: fmt.Sprintf("%d words are waiting to be rescued", n)}
 	}
@@ -239,16 +265,28 @@ func tableFor(grade, seed int) int {
 
 // Apply is the progress.Sink: a finished round completes the first open
 // quest it matches; the third completion reveals a kata. It runs after the
-// kata sink so the reveal joins the round's creatures.
-func (s *Store) Apply(ctx context.Context, tx *sql.Tx, child progress.Child, _ []string, reward *progress.Reward, now time.Time) error {
+// kata sink so the reveal joins the round's creatures. attempted holds one
+// skill per question the child answered, right or wrong.
+func (s *Store) Apply(ctx context.Context, tx *sql.Tx, child progress.Child, attempted []string, reward *progress.Reward, now time.Time) error {
 	var kind, focus, startedAt string
-	var grade int
-	if err := tx.QueryRowContext(ctx, `SELECT kind, focus, grade, started_at FROM rounds WHERE id = ? AND child_id = ? AND account_id = ?`,
-		reward.RoundID, child.ChildID, child.AccountID).Scan(&kind, &focus, &grade, &startedAt); err != nil {
+	var mode sheet.TableMode
+	var grade, items int
+	if err := tx.QueryRowContext(ctx, `SELECT kind, focus, grade, started_at, table_mode,
+		(SELECT COUNT(*) FROM round_items WHERE round_id = rounds.id) FROM rounds WHERE id = ? AND child_id = ? AND account_id = ?`,
+		reward.RoundID, child.ChildID, child.AccountID).Scan(&kind, &focus, &grade, &startedAt, &mode, &items); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
+	}
+	// Four easy facts are not the whole table a quest asks for.
+	if mode == sheet.TableModeBeginner {
+		return nil
+	}
+	// A quest is for trying: skipping half the round or more does not count,
+	// but wrong answers do.
+	if len(attempted)*2 <= items {
+		return nil
 	}
 	// The round belongs to the day it was started on, so a round that
 	// crosses midnight still completes the quest the child tapped.
