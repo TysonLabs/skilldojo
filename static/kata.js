@@ -18,6 +18,7 @@ function kataMixin() {
     kataGrade: null,
 
     async openKata() {
+      this.dropPendingStart();
       this.error = "";
       this.view = "kata-index";
       this.moveToTop("#kata-heading");

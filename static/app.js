@@ -149,7 +149,7 @@ function dojo() {
       const fresh = await this.loadQuests();
       if (seq !== this.roundSeq) return; // the child moved on while this loaded
       this.busy = false;
-      if (!fresh || this.view !== "home") return;
+      if (!fresh) return;
       q = this.quests.quests.find((x) => x.id === q.id);
       if (!q || this.questState(q) !== "now") {
         this.error = "Your quests changed. Try the glowing one!";
@@ -205,18 +205,26 @@ function dojo() {
       this.spellingGrade = g;
       this.spellingFocus = "mixed";
     },
+    // A round still loading must not open over the screen the child chose.
+    dropPendingStart() {
+      this.roundSeq += 1;
+      this.busy = false;
+    },
     openMath() {
+      this.dropPendingStart();
       this.subject = "math";
       this.error = "";
       this.view = "math-pick";
       this.moveToTop("#math-pick-heading");
     },
     openTables() {
+      this.dropPendingStart();
       this.error = "";
       this.view = "tables-pick";
       this.moveToTop("#tables-pick-heading");
     },
     openSpelling() {
+      this.dropPendingStart();
       this.subject = "spelling";
       this.error = "";
       this.showPatterns = false;
@@ -224,6 +232,7 @@ function dojo() {
       this.moveToTop("#spelling-pick-heading");
     },
     openPlay() {
+      this.dropPendingStart();
       this.error = "";
       this.view = "play-pick";
       this.moveToTop("#play-pick-heading");

@@ -658,11 +658,32 @@ test("a quest starts with what the server offers now, and not after the child le
   await tap;
   assert.deepEqual(started, ["mixed"]);
   tap = game.startQuest(game.quests.quests[0]);
-  game.view = "spelling-pick";
+  game.openSpelling();
   replies[1](questDay("2026-09-28", q));
   await tap;
   assert.deepEqual(started, ["mixed"], "a late reply must not start a round on another screen");
   assert.equal(game.busy, false);
+});
+
+test("leaving Home drops a quest round that is still loading", async () => {
+  for (const [kind, focus, leave, view] of [["math", "mul", "openSpelling", "spelling-pick"], ["spelling", "mixed", "openMath", "math-pick"], ["math", "mul", "openPlay", "play-pick"], ["math", "mul", "openTables", "tables-pick"]]) {
+    const { game } = loadGame();
+    game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+    const q = { id: 1, idx: 0, kind, focus, grade: 3, label: "Quest", done: false };
+    game.quests = questDay("2026-09-28", q);
+    game.loadQuests = async () => true;
+    let reply;
+    const posted = new Promise((sent) => {
+      game.post = () => { sent(); return new Promise((resolve) => { reply = resolve; }); };
+    });
+    const tap = game.startQuest(q);
+    await posted;
+    game[leave]();
+    assert.equal(game.busy, false);
+    reply({ round_id: "r1", sheet_id: "s1", questions: [{ prompt: "1 × 2" }], words: [{ word: "cat", sentence: "The cat sat.", clue: "pet" }] });
+    await tap;
+    assert.equal(game.view, view, `${leave} must stay on screen`);
+  }
 });
 
 test("a slow older quest reply cannot reopen a finished quest", async () => {
