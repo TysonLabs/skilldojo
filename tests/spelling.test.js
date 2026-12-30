@@ -13,7 +13,7 @@ function assertSingleOccurrence({ word, sentence }) {
   assert.equal(matches.length, 1, `"${sentence}" must contain "${word}" exactly once`);
 }
 
-function loadGame({ withAudio = false, rejectPlayback = false, hash = "" } = {}) {
+function loadGame({ withAudio = false, rejectPlayback = false, hash = "", search = "" } = {}) {
   const audioInstances = [];
   const spoken = [];
   class FakeAudio {
@@ -44,17 +44,20 @@ function loadGame({ withAudio = false, rejectPlayback = false, hash = "" } = {})
     Set,
     RegExp,
     window: {
+      addEventListener: () => {},
       matchMedia: () => ({ matches: true }),
       scrollTo: () => {},
       ...(withAudio ? { Audio: FakeAudio } : {}),
       ...(rejectPlayback ? { speechSynthesis: fakeSpeech, SpeechSynthesisUtterance: FakeUtterance } : {}),
     },
     document: {
+      addEventListener: () => {},
       activeElement: null,
       querySelector: () => null,
     },
     requestAnimationFrame: (callback) => callback(),
-    location: { hash },
+    URLSearchParams,
+    location: { hash, search, pathname: "/" },
   });
   vm.runInContext(fs.readFileSync(path.join(root, "static", "words.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(root, "static", "audio", "spelling", "manifest.js"), "utf8"), context);
@@ -725,4 +728,187 @@ test("Home reloads quests when the page becomes visible again", () => {
   game.view = "math-play";
   listeners.visibilitychange();
   assert.equal(loads, 2, "a round in progress is left alone");
+});
+
+test("a times-table quest plays the full table even when Beginner is selected", async () => {
+  const { game } = loadGame();
+  game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+  const q = { id: 1, idx: 0, kind: "math", focus: "tables", table: 7, grade: 3, label: "Times tables: 7s", done: false };
+  game.quests = questDay("2026-09-28", q);
+  game.loadQuests = async () => true;
+  game.tableBeginner = true;
+  game.tableOrdered = false;
+  let sent;
+  game.post = async (url, body) => { sent = body; return { sheet_id: "s1", questions: [{ prompt: "1 × 7" }] }; };
+  await game.startQuest(q);
+  assert.equal(sent.count, 12);
+  assert.equal(sent.ordered, true);
+  assert.equal("table_mode" in sent, false);
+});
+
+test("beginner and full normalize table counts independently of other math", async () => {
+  const { game } = loadGame();
+  assert.equal(game.tableOrdered, true);
+  assert.equal(game.tableBeginner, false);
+  game.openTables();
+  game.error = "try again";
+  game.setTableMode(true);
+  assert.equal(game.view, "tables-pick");
+  assert.equal(game.error, "");
+  game.post = async () => ({ questions: [] });
+  await game.pickTable(7);
+  assert.equal(game.count, 4);
+  assert.deepEqual([...game.countChoices()], [4]);
+  assert.equal(game.sheetRequest().table_mode, "beginner");
+  game.setTableMode(false);
+  assert.equal(game.activeBeginner, true);
+  assert.equal(game.count, 12);
+  assert.deepEqual([...game.countChoices()], [12, 24]);
+  assert.equal("table_mode" in game.sheetRequest(), false);
+  game.count = 24;
+  game.setTableMode(true);
+  assert.equal(game.count, 4);
+  game.reset();
+  assert.equal(game.activeBeginner, false);
+  assert.equal(game.tableBeginner, true);
+  const requests = [];
+  game.post = async (_, body) => { requests.push(body); return { questions: [] }; };
+  for (const op of ["mul", "addsub", "div", "frac"]) await game.pickMath(op);
+  await game.surpriseMath();
+  for (const body of requests) {
+    assert.equal(body.count, 10);
+    assert.equal("table_mode" in body, false);
+  }
+  game.openTables();
+  assert.equal(game.tableBeginner, true);
+});
+
+test("both math starts repeat beginner and step up with the same grade, table and order", async () => {
+  for (const signedIn of [false, true]) {
+    const { game } = loadGame();
+    if (signedIn) game.child = { id: 1, grade: 3 };
+    game.grade = 3;
+    game.setTableMode(true);
+    game.tableOrdered = false;
+    const requests = [];
+    game.post = async (url, body) => {
+      requests.push({ url, ...JSON.parse(JSON.stringify(body)) });
+      return { id: "sheet", sheet_id: "sheet", questions: [] };
+    };
+    await game.pickTable(7);
+    game.view = "math-results";
+    await game.startSheet();
+    game.view = "math-results";
+    await game.startFullTable();
+    assert.equal(requests.length, 3);
+    for (const [i, { url, kind, round_id, ...body }] of requests.entries()) {
+      assert.equal(url, signedIn ? "/api/round/start" : "/api/sheet");
+      assert.equal(kind, signedIn ? "math" : undefined);
+      assert.equal(Boolean(round_id), signedIn);
+      assert.deepEqual(body, {
+        ops: ["tables"], grade: 3, table: 7, ordered: false,
+        ...(i < 2 ? { count: 4, table_mode: "beginner" } : { count: 12 }),
+      });
+    }
+    if (signedIn) assert.equal(new Set(requests.map((r) => r.round_id)).size, 3);
+    assert.equal(game.view, "math-play");
+    assert.equal(game.activeBeginner, false);
+    assert.equal(game.tableBeginner, false);
+  }
+});
+
+test("a failed step up restores only the results that requested it", async () => {
+  const { game } = loadGame();
+  Object.assign(game, { view: "math-results", ops: ["tables"], count: 4, tableBeginner: true, activeBeginner: true });
+  let fail;
+  game.post = () => new Promise((_, reject) => { fail = reject; });
+  const first = game.startFullTable();
+  fail(new Error("offline"));
+  await first;
+  assert.equal(game.error, "offline");
+  assert.equal(game.count, 4);
+  assert.equal(game.tableBeginner, true);
+  assert.equal(game.activeBeginner, true);
+  const retry = game.startFullTable();
+  game.reset();
+  game.post = async () => ({ questions: [] });
+  await game.pickTable(8);
+  game.view = "math-results";
+  fail(new Error("stale"));
+  await retry;
+  assert.equal(game.tableBeginner, false);
+  assert.equal(game.count, 12);
+  assert.equal(game.error, "");
+});
+
+test("double taps and late replies cannot change the selected table or reopen play", async () => {
+  const { game } = loadGame();
+  game.openTables();
+  game.setTableMode(true);
+  let resolve;
+  let starts = 0;
+  game.post = () => new Promise((done) => { starts++; resolve = done; });
+  const pending = game.pickTable(7);
+  await game.pickTable(8);
+  game.setTableMode(false);
+  assert.equal(starts, 1);
+  assert.equal(game.table, 7);
+  assert.equal(game.tableBeginner, true);
+  game.openMath();
+  resolve({ questions: [] });
+  await pending;
+  assert.equal(game.view, "math-pick");
+  assert.equal(game.activeBeginner, false);
+  game.openTables();
+  const late = game.pickTable(7);
+  game.reset();
+  resolve({ questions: [] });
+  await late;
+  assert.equal(game.view, "home");
+  assert.equal(game.activeBeginner, false);
+});
+
+test("table entry links consume only their mode and hash and never start a round", () => {
+  for (const [suffix, beginner, invalid] of [
+    ["", false, false], ["&table_mode=full", false, false], ["&table_mode=beginner", true, false],
+    ["&table_mode=beginer", false, true], ["&table_mode=", false, true],
+    ["&table_mode=beginner&table_mode=beginner", false, true],
+  ]) {
+    const { game, context } = loadGame({ hash: "#math/tables", search: "?a=1&a=2" + suffix });
+    let replaced;
+    context.window.history = { replaceState: (_, __, url) => { replaced = url; } };
+    game.startSheet = () => assert.fail("auto-start");
+    game.init();
+    assert.equal(replaced, "/?a=1&a=2");
+    assert.equal(game.view, "tables-pick");
+    assert.equal(game.tableBeginner, beginner);
+    assert.equal(game.error, invalid ? "That times-table link wasn't recognized. Choose a mode to start." : "");
+  }
+  for (const hash of ["", "#math/frac", "#math/tables,mul", "#spelling"]) {
+    const { game, context } = loadGame({ hash, search: "?table_mode=beginner" });
+    let replaced;
+    context.window.history = { replaceState: (_, __, url) => { replaced = url; } };
+    game.startSheet = () => {};
+    game.init();
+    assert.equal(game.tableBeginner, false);
+    assert.equal(replaced, hash ? "/?table_mode=beginner" : undefined);
+  }
+});
+
+test("a late grade cannot replace another screen or report its error there", async () => {
+  for (const failed of [false, true]) {
+    const { game } = loadGame();
+    game.view = "math-play";
+    let finish;
+    game.post = () => new Promise((resolve, reject) => {
+      finish = () => failed ? reject(new Error("late")) : resolve({ score: 4, total: 4, percent: 100 });
+    });
+    const pending = game.submitSheet();
+    game.view = "kata-index";
+    finish();
+    await pending;
+    assert.equal(game.view, "kata-index");
+    assert.equal(game.error, "");
+    assert.equal(game.report.total, 0);
+  }
 });

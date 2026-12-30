@@ -323,3 +323,37 @@ func TestReviewQuestBecomesAMixWhenNothingIsLeft(t *testing.T) {
 		t.Fatalf("the mix should complete the review quest: %+v", after.Quests)
 	}
 }
+
+func TestBeginnerRoundDoesNotCompleteATablesQuest(t *testing.T) {
+	e := newEnv(t, fakeSources{})
+	now := time.Date(2026, 9, 28, 20, 0, 0, 0, time.UTC)
+	d, err := e.store.Today(e.ctx, e.child, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := d.Quests[2]
+	if q.Focus != "tables" {
+		t.Fatalf("this day should offer a tables quest: %+v", q)
+	}
+	for _, c := range []struct {
+		id    string
+		mode  sheet.TableMode
+		count int
+		done  bool
+	}{{"beginner-round", sheet.TableModeBeginner, 4, false}, {"full-round", "", q.Count, true}} {
+		start, err := e.prog.Start(e.ctx, e.child, progress.StartRequest{RoundID: c.id, Kind: "math", Ops: []string{"tables"}, Table: q.Table, Ordered: true, TableMode: c.mode, Grade: 3, Count: c.count}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answers := make([]string, len(start.Questions))
+		for i := range answers {
+			answers[i] = "1"
+		}
+		if _, err := e.prog.Finish(e.ctx, e.child, progress.FinishRequest{RoundID: c.id, Answers: answers}, now); err != nil {
+			t.Fatal(err)
+		}
+		if after, _ := e.store.Today(e.ctx, e.child, now); after.Quests[2].Done != c.done {
+			t.Errorf("%s: done = %v, want %v", c.id, after.Quests[2].Done, c.done)
+		}
+	}
+}

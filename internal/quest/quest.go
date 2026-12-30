@@ -17,6 +17,7 @@ import (
 	"github.com/tgeorge06/skilldojo/internal/kata"
 	"github.com/tgeorge06/skilldojo/internal/ost"
 	"github.com/tgeorge06/skilldojo/internal/progress"
+	"github.com/tgeorge06/skilldojo/internal/sheet"
 )
 
 const tsLayout = "2006-01-02T15:04:05.000000000Z"
@@ -268,14 +269,19 @@ func tableFor(grade, seed int) int {
 // skill per question the child answered, right or wrong.
 func (s *Store) Apply(ctx context.Context, tx *sql.Tx, child progress.Child, attempted []string, reward *progress.Reward, now time.Time) error {
 	var kind, focus, startedAt string
+	var mode sheet.TableMode
 	var grade, items int
-	if err := tx.QueryRowContext(ctx, `SELECT kind, focus, grade, started_at,
+	if err := tx.QueryRowContext(ctx, `SELECT kind, focus, grade, started_at, table_mode,
 		(SELECT COUNT(*) FROM round_items WHERE round_id = rounds.id) FROM rounds WHERE id = ? AND child_id = ? AND account_id = ?`,
-		reward.RoundID, child.ChildID, child.AccountID).Scan(&kind, &focus, &grade, &startedAt, &items); err != nil {
+		reward.RoundID, child.ChildID, child.AccountID).Scan(&kind, &focus, &grade, &startedAt, &mode, &items); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
+	}
+	// Four easy facts are not the whole table a quest asks for.
+	if mode == sheet.TableModeBeginner {
+		return nil
 	}
 	// A quest is for trying: skipping half the round or more does not count,
 	// but wrong answers do.

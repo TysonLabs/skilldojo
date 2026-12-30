@@ -18,6 +18,8 @@ function dojo() {
     // Times-table practice: which table, and whether facts come in order.
     table: 7,
     tableOrdered: true,
+    tableBeginner: false,
+    activeBeginner: false,
     tables: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     roundId: "",
     guessLog: [],
@@ -41,7 +43,7 @@ function dojo() {
       { id: "mul", label: "Multiplication", emoji: "✖️", hint: "times tables" },
       { id: "div", label: "Division", emoji: "➗", hint: "no remainders" },
       { id: "frac", label: "Fractions", emoji: "🍕", hint: "answer like 3/4" },
-      { id: "tables", label: "Times tables", emoji: "✖️", hint: "One table, 1 to 12, in order or mixed" },
+      { id: "tables", label: "Times tables", emoji: "✖️", hint: "One table, full or beginner" },
     ],
     gradeHints: {
       1: "numbers up to 20",
@@ -96,9 +98,21 @@ function dojo() {
       if (this.hashStart) {
         this.hashStart = false;
         // Consume the hash so a reload or back does not start another round.
-        if (window.history && window.history.replaceState) window.history.replaceState(null, "", window.location.pathname + window.location.search);
-        if (this.hashTables) this.openTables();
-        else if (this.subject === "spelling") this.openSpelling();
+        if (typeof location !== "undefined" && window.history?.replaceState) {
+          let search = location.search || "";
+          if (location.hash === "#math/tables") {
+            const params = new URLSearchParams(search);
+            params.delete("table_mode");
+            const rest = params.toString(); // .size is missing in older Safari
+            search = rest ? "?" + rest : "";
+          }
+          window.history.replaceState(null, "", location.pathname + search);
+        }
+        if (this.hashTables) {
+          const warning = this.error;
+          this.openTables();
+          this.error = warning;
+        } else if (this.subject === "spelling") this.openSpelling();
         else this.startSheet();
       }
     },
@@ -162,6 +176,7 @@ function dojo() {
       this.spellingGrade = grade;
       if (q.kind === "math" && q.focus === "tables") {
         this.tableOrdered = true;
+        this.tableBeginner = false; // the quest is the whole table
         await this.pickTable(q.table);
       } else if (q.kind === "math") {
         await this.pickMath(q.focus);
@@ -249,11 +264,33 @@ function dojo() {
       const ops = ["addsub", "mul", "div", "frac"];
       await this.pickMath(ops[Math.floor(Math.random() * ops.length)]);
     },
+    setTableMode(beginner) {
+      if (this.busy) return;
+      this.tableBeginner = beginner;
+      this.error = "";
+      if (this.tablesMode()) this.normalizeCount();
+    },
     async pickTable(n) {
+      if (this.busy) return;
       this.table = n;
       this.ops = ["tables"];
-      this.count = 12;
+      this.count = this.tableBeginner ? 4 : 12;
       await this.startSheet();
+    },
+    async startFullTable() {
+      if (this.busy) return;
+      const beginner = this.tableBeginner;
+      const count = this.count;
+      this.ops = ["tables"];
+      this.tableBeginner = false;
+      this.count = 12;
+      const pending = this.startSheet();
+      const seq = this.roundSeq;
+      await pending;
+      if (seq === this.roundSeq && this.view === "math-results") {
+        this.tableBeginner = beginner;
+        this.count = count;
+      }
     },
     spellingPatterns() {
       return SPELLING_SKILLS[this.spellingGrade] || [];
@@ -328,13 +365,15 @@ function dojo() {
     },
     // Keep the count on the current mode's list after any mode change.
     normalizeCount() {
-      if (!this.countChoices().includes(this.count)) this.count = this.tablesMode() ? 12 : defaultRoundLen();
+      const choices = this.countChoices();
+      if (!choices.includes(this.count)) this.count = this.tablesMode() ? choices[0] : defaultRoundLen();
     },
     tablesMode() {
       return this.ops.length === 1 && this.ops[0] === "tables";
     },
     countChoices() {
-      return this.tablesMode() ? [12, 24] : [5, 10, 20, 30];
+      if (!this.tablesMode()) return [5, 10, 20, 30];
+      return this.tableBeginner ? [4] : [12, 24];
     },
     // The request body for a math sheet, shared by the free and signed-in paths.
     sheetRequest() {
@@ -342,6 +381,7 @@ function dojo() {
       if (this.tablesMode()) {
         body.table = this.table;
         body.ordered = this.tableOrdered;
+        if (this.tableBeginner) body.table_mode = "beginner";
       }
       return body;
     },
@@ -379,17 +419,20 @@ function dojo() {
       this.error = "";
       this.reward = null;
       const seq = ++this.roundSeq;
+      const view = this.view;
       try {
+        const body = this.sheetRequest();
+        const roundId = this.child ? newRoundId() : "";
         let data;
         if (this.child) {
-          this.roundId = newRoundId();
-          data = await this.post("/api/round/start", Object.assign({ round_id: this.roundId, kind: "math" }, this.sheetRequest()));
+          data = await this.post("/api/round/start", Object.assign({ round_id: roundId, kind: "math" }, body));
           data = { id: data.sheet_id, questions: data.questions };
         } else {
-          this.roundId = "";
-          data = await this.post("/api/sheet", this.sheetRequest());
+          data = await this.post("/api/sheet", body);
         }
-        if (seq !== this.roundSeq) return; // the child went Home while this loaded
+        if (seq !== this.roundSeq || view !== this.view) return; // the child went Home while this loaded
+        this.roundId = roundId;
+        this.activeBeginner = body.table_mode === "beginner";
         this.sheetId = data.id;
         this.questions = data.questions;
         this.answers = data.questions.map(() => "");
@@ -398,7 +441,7 @@ function dojo() {
         this.view = "math-play";
         this.moveToTop();
       } catch (e) {
-        if (seq === this.roundSeq) this.error = e.message;
+        if (seq === this.roundSeq && view === this.view) this.error = e.message;
       } finally {
         if (seq === this.roundSeq) this.busy = false; // a stale request must not unlock a newer one
       }
@@ -462,17 +505,18 @@ function dojo() {
       this.busy = true;
       this.error = "";
       const seq = this.roundSeq;
+      const view = this.view;
       try {
         if (this.roundId) {
           const data = await this.post("/api/round/finish", { round_id: this.roundId, answers: this.answers });
           if (this.child) this.loadQuests(); // the finish may have completed a quest, even if the child already went Home
-          if (seq !== this.roundSeq) return; // quit while grading: stay Home
+          if (seq !== this.roundSeq || view !== this.view) return; // quit while grading: stay Home
           this.report = { results: data.results, score: data.score, total: data.total, percent: data.percent };
           this.reward = data.reward;
           if (typeof this.loadBattleCredits === "function") this.loadBattleCredits();
         } else {
           const report = await this.post("/api/grade", { id: this.sheetId, answers: this.answers });
-          if (seq !== this.roundSeq) return;
+          if (seq !== this.roundSeq || view !== this.view) return;
           this.report = report;
         }
         this.view = "math-results";
@@ -480,7 +524,7 @@ function dojo() {
         if (this.child && typeof this.loadKata === "function") this.loadKata();
         if (this.report.percent === 100) confettiBurst();
       } catch (e) {
-        if (seq === this.roundSeq) this.error = e.message;
+        if (seq === this.roundSeq && view === this.view) this.error = e.message;
       } finally {
         if (seq === this.roundSeq) this.busy = false;
       }
@@ -822,6 +866,7 @@ function dojo() {
       this.error = "";
       this.roundSeq += 1; // anything still loading belongs to the old round
       this.busy = false;
+      this.activeBeginner = false;
       this.questions = [];
       this.answers = [];
       // Training a kata from another grade must not change the child's
@@ -858,6 +903,13 @@ function applyHash(state) {
     if (ops.includes("tables")) {
       state.hashStart = true;
       state.hashTables = true; // init() opens the table picker
+      if (hash === "#math/tables") {
+        const modes = new URLSearchParams(location.search).getAll("table_mode");
+        state.tableBeginner = modes.length === 1 && modes[0] === "beginner";
+        if (modes.length > 1 || (modes.length === 1 && !["full", "beginner"].includes(modes[0]))) {
+          state.error = "That times-table link wasn't recognized. Choose a mode to start.";
+        }
+      }
     } else if (ops.length) {
       state.ops = ops;
       state.hashStart = true; // init() starts the round

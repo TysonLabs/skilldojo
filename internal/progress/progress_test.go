@@ -3,6 +3,7 @@ package progress
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -450,5 +451,82 @@ func TestSelectWordsStrategies(t *testing.T) {
 	}
 	if got := s.selectWords(curriculum.SightWordSkill, 1, 5, nil); len(got) != 5 {
 		t.Fatalf("grade 1 sight words = %d", len(got))
+	}
+}
+
+func TestBeginnerRoundIgnoresParentRoundLen(t *testing.T) {
+	s, kid := newStore(t)
+	ctx := context.Background()
+	for _, n := range []int{5, 10, 20} {
+		kid.RoundLen = n
+		req := StartRequest{RoundID: fmt.Sprintf("beginner-%d", n), Kind: KindMath, Grade: 2, Ops: []string{"tables"}, Table: 7, TableMode: sheet.TableModeBeginner, Count: 4}
+		start, err := s.Start(ctx, kid, req, day0)
+		if err != nil || len(start.Questions) != 4 {
+			t.Fatalf("length %d: %+v %v", n, start, err)
+		}
+		var recorded int
+		err = s.db.QueryRow(`SELECT count(*) FROM rounds r JOIN round_items i ON i.round_id=r.id
+      WHERE r.id=? AND r.focus='tables:7' AND r.table_mode='beginner' AND i.skill_id='math-mul-g2'`, req.RoundID).Scan(&recorded)
+		if err != nil || recorded != 4 {
+			t.Fatalf("recorded %d beginner items: %v", recorded, err)
+		}
+		req = StartRequest{RoundID: fmt.Sprintf("ordinary-%d", n), Kind: KindMath, Grade: 2, Ops: []string{"mul"}, Count: 30}
+		if _, err := s.Start(ctx, kid, req, day0); !errors.Is(err, ErrBadRequest) {
+			t.Fatalf("length %d accepted 30: %v", n, err)
+		}
+	}
+}
+
+func TestBeginnerRoundRewardsAndMastery(t *testing.T) {
+	s, kid := newStore(t)
+	ctx := context.Background()
+	play := func(id string, grade int, mode sheet.TableMode, miss bool, now time.Time) Reward {
+		t.Helper()
+		count := 12
+		if mode == sheet.TableModeBeginner {
+			count = 4
+		}
+		req := StartRequest{RoundID: id, Kind: KindMath, Grade: grade, Ops: []string{"tables"}, Table: 7, Ordered: true, TableMode: mode, Count: count}
+		start, err := s.Start(ctx, kid, req, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sh, ok := s.sheets.Peek(start.SheetID)
+		if !ok {
+			t.Fatal("missing sheet")
+		}
+		answers := sh.Answers()
+		if miss {
+			answers[0] = "0"
+		}
+		fin, err := s.Finish(ctx, kid, FinishRequest{RoundID: id, Answers: answers}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fin.Reward
+	}
+	play("full-seed", 2, sheet.TableModeFull, false, day0)
+	later := day0.AddDate(0, 0, 4)
+	before, err := s.Progress(ctx, kid, later)
+	if err != nil || len(before) != 1 || before[0].Box != 1 || before[0].Rounds != 1 {
+		t.Fatalf("full mastery: %+v %v", before, err)
+	}
+	for i, tc := range []struct {
+		grade, fills, cells int
+		miss                bool
+	}{{1, 0, 4, false}, {2, 4, 4, false}, {3, 8, 4, false}, {2, 3, 3, true}} {
+		r := play(fmt.Sprintf("beginner-%d", i), tc.grade, sheet.TableModeBeginner, tc.miss, later)
+		if r.Fills != tc.fills || r.FillsBySkill[MathSkill("mul", tc.grade)] != tc.fills || r.MosaicCells != tc.cells || r.BattleCredit {
+			t.Errorf("%+v: reward %+v", tc, r)
+		}
+		after, err := s.Progress(ctx, kid, later)
+		if err != nil || len(after) != 1 || after[0] != before[0] {
+			t.Fatalf("mastery changed: %+v -> %+v, %v", before, after, err)
+		}
+	}
+	play("full-later", 2, "", false, later)
+	after, err := s.Progress(ctx, kid, later)
+	if err != nil || len(after) != 1 || after[0].Box != 2 || after[0].Rounds != 2 {
+		t.Fatalf("full mastery: %+v %v", after, err)
 	}
 }

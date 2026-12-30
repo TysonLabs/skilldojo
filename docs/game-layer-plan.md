@@ -76,7 +76,7 @@ children        (id, account_id, nickname, grade, created_at, deleted_at)
 
 rounds          (id TEXT PRIMARY KEY,        -- client-generated UUID, idempotency key
                  account_id, child_id, kind, -- 'math' | 'spelling'
-                 skill_id, grade, started_at, finished_at,
+                 focus, table_mode, grade, started_at, finished_at,
                  correct, total)
 round_items     (round_id, idx, item_key, skill_id, correct,
                  PRIMARY KEY (round_id, idx))
@@ -165,11 +165,18 @@ Reward arithmetic (server-side, one function, table-tested):
   fills but still count for the mosaic. This blocks easy-mode farming
   without punishing review.
 - `mosaic cells_added = correct`, uncapped, per local week.
-- `battle_credit` is granted once per finished round with `total >= 5`.
+- `battle_credit` is granted once per finished round with at least five attempted questions.
 
 ---
 
 ## 4. Mastery model (drives evolution and "words you keep missing")
+
+For `ops: ["tables"]`, `/api/sheet` and `/api/round/start` accept
+`table_mode` with values `"full"` and `"beginner"`.
+Full tables (default) have 12 or 24 questions. Beginner tables
+have four and earn normal fills and mosaic cells.
+Finish skips mastery when `rounds.table_mode` is `beginner`. Both modes
+keep the same `tables:<table>` focus.
 
 Leitner boxes per `(child, skill)`:
 
