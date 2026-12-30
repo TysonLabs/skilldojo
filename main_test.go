@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,6 +44,7 @@ func (c *captureMailer) last() mail.Message {
 }
 
 type testEnv struct {
+	db     *sql.DB
 	srv    *httptest.Server
 	mailer *captureMailer
 	s      *server
@@ -66,7 +68,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	srv := httptest.NewServer(s.handler())
 	t.Cleanup(srv.Close)
 	s.cfg.baseURL = srv.URL
-	return &testEnv{srv: srv, mailer: mailer, s: s}
+	return &testEnv{db: d, srv: srv, mailer: mailer, s: s}
 }
 
 // client returns an HTTP client with its own cookie jar that does not follow
@@ -890,5 +892,160 @@ func TestPracticeTestEndpoints(t *testing.T) {
 	res, _ = other.Get(e.srv.URL + "/family/tests/1/" + a.ID)
 	if body(t, res); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("cross-account review: %d", res.StatusCode)
+	}
+}
+
+func (e *testEnv) tableChild(t *testing.T) *http.Client {
+	t.Helper()
+	c := e.signIn(t, "tables@example.com")
+	e.postForm(t, c, "/family/children", url.Values{"nickname": {"Nova"}, "grade": {"3"}}).Body.Close()
+	return c
+}
+
+func (e *testEnv) checkPost(t *testing.T, c *http.Client, path, payload string, status int) string {
+	t.Helper()
+	res, page := e.postJSON(t, c, path, payload)
+	if res.StatusCode != status {
+		t.Fatalf("%s %s: want %d, got %d %s", path, payload, status, res.StatusCode, snippet(page))
+	}
+	return page
+}
+
+func beginnerPrompts(t *testing.T, page string) []string {
+	t.Helper()
+	var start struct{ Questions []map[string]string }
+	if err := json.Unmarshal([]byte(page), &start); err != nil || len(start.Questions) != 4 {
+		t.Fatalf("start: %s %v", page, err)
+	}
+	var prompts []string
+	for _, q := range start.Questions {
+		if len(q) != 2 || q["op"] != "mul" || q["prompt"] == "" {
+			t.Fatalf("unexpected question fields: %+v", q)
+		}
+		prompts = append(prompts, q["prompt"])
+	}
+	return prompts
+}
+
+func TestBeginnerTableAnonymousSheet(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.client(t)
+	for _, ordered := range []bool{true, false} {
+		page := e.checkPost(t, c, "/api/sheet", fmt.Sprintf(`{"ops":["tables"],"grade":3,"count":4,"table":7,"ordered":%t,"table_mode":"beginner"}`, ordered), 200)
+		var start newSheetResponse
+		if err := json.Unmarshal([]byte(page), &start); err != nil {
+			t.Fatal(err)
+		}
+		prompts := beginnerPrompts(t, page)
+		want := []string{"1 × 7", "2 × 7", "5 × 7", "10 × 7"}
+		if !ordered {
+			want[0], want[2] = "7 × 1", "7 × 5"
+		}
+		products := map[string]string{want[0]: "7", want[1]: "14", want[2]: "35", want[3]: "70"}
+		answers := []string{}
+		seen := map[string]bool{}
+		for i, p := range prompts {
+			if products[p] == "" || seen[p] || (ordered && p != want[i]) {
+				t.Fatalf("ordered=%v: %v", ordered, prompts)
+			}
+			seen[p] = true
+			answers = append(answers, products[p])
+		}
+		answers[3] = "71"
+		payload, err := json.Marshal(gradeRequest{ID: start.ID, Answers: answers})
+		if err != nil {
+			t.Fatal(err)
+		}
+		page = e.checkPost(t, c, "/api/grade", string(payload), 200)
+		var report gradeResponse
+		if err := json.Unmarshal([]byte(page), &report); err != nil || report.Score != 3 || report.Total != 4 || report.Percent != 75 || len(report.Results) != 4 {
+			t.Fatalf("grade: %s %v", page, err)
+		}
+		for i, r := range report.Results {
+			if r.Prompt != prompts[i] || r.Correct != products[r.Prompt] || r.Given != answers[i] || r.Right != (i != 3) {
+				t.Errorf("result %d: %+v", i, r)
+			}
+		}
+	}
+}
+
+func TestBeginnerTableSignedInRound(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.tableChild(t)
+	const start = `{"round_id":"beginner-7","kind":"math","ops":["tables"],"grade":3,"count":4,"table":7,"ordered":true,"table_mode":"beginner"}`
+	page := e.checkPost(t, c, "/api/round/start", start, 200)
+	if got := strings.Join(beginnerPrompts(t, page), ","); got != "1 × 7,2 × 7,5 × 7,10 × 7" {
+		t.Fatal(got)
+	}
+	var focus, mode, id string
+	var items, matching int
+	err := e.db.QueryRow(`SELECT focus,table_mode,sheet_id,count(*),sum(skill_id='math-mul-g3')
+ FROM rounds JOIN round_items ON rounds.id=round_items.round_id WHERE rounds.id='beginner-7' GROUP BY rounds.id`).Scan(&focus, &mode, &id, &items, &matching)
+	if err != nil || id == "" || !strings.Contains(page, id) || focus != "tables:7" || mode != "beginner" || items != 4 || matching != 4 {
+		t.Fatalf("round: %q %q %q %d/%d %v", id, focus, mode, matching, items, err)
+	}
+	e.checkPost(t, c, "/api/round/start", strings.Replace(start, `"beginner"`, "null", 1), 400)
+	if again := e.checkPost(t, c, "/api/round/start", start, 200); again != page {
+		t.Fatalf("start replay changed: %s", again)
+	}
+	e.checkPost(t, c, "/api/round/finish", `{"round_id":"beginner-7","answers":["7","14","35"]}`, 400)
+	const finish = `{"round_id":"beginner-7","answers":["7","14","35","70"]}`
+	page = e.checkPost(t, c, "/api/round/finish", finish, 200)
+	if again := e.checkPost(t, c, "/api/round/finish", finish, 200); again != page || !strings.Contains(page, `"score":4`) {
+		t.Fatalf("finish replay: %s vs %s", page, again)
+	}
+}
+
+func TestTableModeValidationEndpoints(t *testing.T) {
+	e := newTestEnv(t)
+	anon, child := e.client(t), e.tableChild(t)
+	var n int
+	reject := func(fields string) {
+		t.Helper()
+		n++
+		e.checkPost(t, anon, "/api/sheet", "{"+fields+"}", 400)
+		e.checkPost(t, child, "/api/round/start", fmt.Sprintf(`{"round_id":"invalid-%d","kind":"math",%s}`, n, fields), 400)
+	}
+	const table = `"ops":["tables"],"grade":3,"table":7,`
+	for _, raw := range []string{`"beginer"`, `"BEGINNER"`, `""`, `" "`, `false`, `true`, `4`, `[]`, `{}`, `null`} {
+		reject(table + `"count":12,"table_mode":` + raw)
+	}
+	for _, count := range []int{0, 5, 12, 24, 30} {
+		reject(table + fmt.Sprintf(`"count":%d,"table_mode":"beginner"`, count))
+	}
+	reject(table + `"count":4,"table_mode":"full"`)
+	reject(table + `"count":4`)
+	for _, mode := range []string{"full", "beginner"} {
+		for _, ops := range []string{`["addsub"]`, `["mul"]`, `["div"]`, `["frac"]`, `["addsub","mul"]`, `["tables","mul"]`} {
+			reject(fmt.Sprintf(`"ops":%s,"grade":3,"count":10,"table_mode":"%s"`, ops, mode))
+		}
+		e.checkPost(t, child, "/api/round/start", fmt.Sprintf(`{"round_id":"spelling-%s","kind":"spelling","focus":"mixed","grade":3,"count":5,"table_mode":"%s"}`, mode, mode), 400)
+	}
+	var rounds int
+	if err := e.db.QueryRow("SELECT count(*) FROM rounds").Scan(&rounds); err != nil || rounds != 0 {
+		t.Fatalf("invalid starts created %d rounds: %v", rounds, err)
+	}
+}
+
+func TestTableModeBackwardCompatibility(t *testing.T) {
+	e := newTestEnv(t)
+	anon, child := e.client(t), e.tableChild(t)
+	for i, mode := range []string{"", `,"table_mode":"full"`} {
+		for _, count := range []int{12, 24} {
+			fields := fmt.Sprintf(`"ops":["tables"],"grade":3,"table":7,"count":%d%s`, count, mode)
+			for _, page := range []string{
+				e.checkPost(t, anon, "/api/sheet", "{"+fields+"}", 200),
+				e.checkPost(t, child, "/api/round/start", fmt.Sprintf(`{"round_id":"legacy-%d-%d","kind":"math",%s}`, i, count, fields), 200),
+			} {
+				var start newSheetResponse
+				if err := json.Unmarshal([]byte(page), &start); err != nil || len(start.Questions) != count {
+					t.Fatalf("count %d: %s %v", count, page, err)
+				}
+			}
+		}
+	}
+	var marked int
+	if err := e.db.QueryRow(`SELECT count(*) FROM rounds WHERE table_mode!=''`).Scan(&marked); err != nil || marked != 0 {
+		t.Fatalf("nonempty legacy mode: %d %v", marked, err)
 	}
 }

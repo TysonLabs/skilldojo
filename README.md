@@ -37,9 +37,13 @@ plain http. The SQLite database defaults to `./skilldojo.db` (`-db` or
 - **Division** — always divides evenly
 - **Fractions** — same-denominator add/subtract, answer like `3/4`
   (equivalent fractions are accepted: `2/4` = `1/2`)
-- **Times tables** — one table from 2 to 12, every fact from 1 to 12, in
-  order or mixed up, once (12) or twice (24). Counts as multiplication
-  practice for progress.
+- **Times tables** — choose a table from 2 to 12, in order or mixed up.
+  Full table covers ×1 through ×12 (12 questions, or 24 for two passes via
+  the API). Beginner starts with ×1, ×2, ×5 and ×10. Repeat those four
+  facts or try the full table when ready.
+  Beginner earns normal fills and mosaic tiles without changing mastery
+  or earning battle credit. Open `/?table_mode=beginner#math/tables` to
+  preselect Beginner.
 
 Difficulty is a **Grade 1–5 slider**, loosely following the US Common Core
 progression: Grade 1 keeps addition/subtraction entirely within 20 with

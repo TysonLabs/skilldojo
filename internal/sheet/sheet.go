@@ -4,6 +4,7 @@ package sheet
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	mrand "math/rand/v2"
 	"strings"
@@ -87,31 +88,60 @@ func Generate(ops []string, grade, count int) (*Sheet, error) {
 	return generate(ops, grade, count)
 }
 
-// Times-table practice: one table, every fact from 1 to 12, in order or
-// mixed, once (12) or twice (24). Questions are ordinary multiplication so
-// they count toward the same skill and creature as the rest of the table.
+// Times tables cover all twelve facts once or twice, or four beginner facts.
+type TableMode string
+
 const (
-	MinTable = 2
-	MaxTable = 12
+	TableModeFull      TableMode = "full"
+	TableModeBeginner  TableMode = "beginner"
+	BeginnerTableCount           = 4
+	MinTable                     = 2
+	MaxTable                     = 12
 )
 
 var validTableCounts = map[int]bool{12: true, 24: true}
 
+// Only omission may leave the mode empty. Explicit null and "" are invalid.
+func (m *TableMode) UnmarshalJSON(data []byte) error {
+	var mode string
+	if err := json.Unmarshal(data, &mode); err != nil || (mode != string(TableModeFull) && mode != string(TableModeBeginner)) {
+		return fmt.Errorf("table_mode must be full or beginner")
+	}
+	*m = TableMode(mode)
+	return nil
+}
+
 // GenerateTable builds a times-table sheet. Ordered sheets go 1×t .. 12×t
 // (then again for 24); mixed sheets shuffle and alternate the factor order.
 func GenerateTable(table, count int, ordered bool, grade int) (*Sheet, error) {
+	return GenerateTableMode(table, count, ordered, grade, TableModeFull)
+}
+
+func GenerateTableMode(table, count int, ordered bool, grade int, mode TableMode) (*Sheet, error) {
 	if table < MinTable || table > MaxTable {
 		return nil, fmt.Errorf("table must be between %d and %d", MinTable, MaxTable)
 	}
-	if !validTableCounts[count] {
-		return nil, fmt.Errorf("count must be 12 or 24")
+	var factors []int
+	switch mode {
+	case "", TableModeFull:
+		if !validTableCounts[count] {
+			return nil, fmt.Errorf("count must be 12 or 24")
+		}
+		factors = []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
+	case TableModeBeginner:
+		if count != BeginnerTableCount {
+			return nil, fmt.Errorf("beginner count must be %d", BeginnerTableCount)
+		}
+		factors = []int{1, 2, 5, 10}
+	default:
+		return nil, fmt.Errorf("unknown table mode %q", mode)
 	}
 	if grade < MinGrade || grade > MaxGrade {
 		return nil, fmt.Errorf("grade must be between %d and %d", MinGrade, MaxGrade)
 	}
 	qs := make([]Question, 0, count)
-	for pass := 0; pass < count/12; pass++ {
-		for a := 1; a <= 12; a++ {
+	for pass := 0; pass < count/len(factors); pass++ {
+		for _, a := range factors {
 			x, y := a, table
 			if !ordered && (a+pass)%2 == 1 {
 				x, y = table, a
