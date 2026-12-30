@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
-	"github.com/tgeorge06/skilldojo/internal/curriculum"
-	"github.com/tgeorge06/skilldojo/internal/db"
-	"github.com/tgeorge06/skilldojo/internal/sheet"
+	"github.com/TysonLabs/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/curriculum"
+	"github.com/TysonLabs/skilldojo/internal/db"
+	"github.com/TysonLabs/skilldojo/internal/sheet"
 )
 
 var day0 = time.Date(2026, 9, 27, 15, 0, 0, 0, time.UTC)

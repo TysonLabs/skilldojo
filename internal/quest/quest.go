@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/kata"
-	"github.com/tgeorge06/skilldojo/internal/ost"
-	"github.com/tgeorge06/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/kata"
+	"github.com/TysonLabs/skilldojo/internal/ost"
+	"github.com/TysonLabs/skilldojo/internal/progress"
 )
 
 const tsLayout = "2006-01-02T15:04:05.000000000Z"

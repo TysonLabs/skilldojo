@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/tgeorge06/skilldojo/internal/account"
+	"github.com/TysonLabs/skilldojo/internal/account"
 )
 
 type familyData struct {

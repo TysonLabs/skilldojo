@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/tgeorge06/skilldojo/internal/ost"
-	"github.com/tgeorge06/skilldojo/internal/progress"
+	"github.com/TysonLabs/skilldojo/internal/ost"
+	"github.com/TysonLabs/skilldojo/internal/progress"
 )
 
 // questSources lets the quest picker read missed words and practice-test
