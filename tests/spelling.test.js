@@ -51,6 +51,7 @@ function loadGame({ withAudio = false, rejectPlayback = false, hash = "", search
       ...(rejectPlayback ? { speechSynthesis: fakeSpeech, SpeechSynthesisUtterance: FakeUtterance } : {}),
     },
     document: {
+      addEventListener: () => {},
       activeElement: null,
       querySelector: () => null,
     },
@@ -574,6 +575,176 @@ test("the typing step owns the keyboard and closes on the next word", () => {
   game.spellingRound = 1;
   game.loadSpellingWord();
   assert.equal(game.showWholeWord, false, "each word starts on the tiles");
+});
+
+test("the buddy suggests the next quest and speaks in its design's vibe", async () => {
+  const { game } = loadGame();
+  game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+  game.kata = { entries: [{ id: "math-mul-g3", state: "seen", fills: 3, regions: 17, kind: "math" }], review_due: 0 };
+  game.quests = { quests: [{ id: 1, idx: 0, kind: "math", focus: "frac", grade: 2, label: "Fractions", done: true }, { id: 2, idx: 1, kind: "spelling", focus: "review", grade: 2, label: "Words I keep missing", done: false }, { id: 3, idx: 2, kind: "math", focus: "tables", table: 7, grade: 2, label: "Times tables: 7s", done: false }], all_done: false };
+  assert.equal(game.nextQuest().id, 2);
+  assert.equal(game.questState(game.quests.quests[0]), "done");
+  assert.equal(game.questState(game.quests.quests[1]), "now");
+  assert.equal(game.questState(game.quests.quests[2]), "locked");
+  assert.ok(game.buddySays().toLowerCase().includes("words i keep missing"), game.buddySays());
+  game.quests.all_done = true;
+  assert.ok(/all three/i.test(game.buddySays()));
+  assert.ok(game.buddyReacts(100).length > 0 && game.buddyReacts(10) !== game.buddyReacts(100));
+  // Only the glowing quest starts; a locked one is refused.
+  game.quests.all_done = false;
+  game.loadQuests = async () => true; // the trail on screen is current
+  let started = null;
+  game.pickTable = async (n) => { started = { table: n, grade: game.grade }; };
+  await game.startQuest(game.quests.quests[2]);
+  assert.equal(started, null, "a locked quest must not start");
+  let spelled = null;
+  game.pickSpelling = async (f) => { spelled = f; game.quests.quests[1].done = true; };
+  game.grade = 5;
+  await game.startQuest(game.quests.quests[1]);
+  assert.equal(spelled, "review");
+  assert.equal(game.grade, 2, "a quest runs at the grade it was picked at, even after a regrade");
+  await game.startQuest(game.quests.quests[2]);
+  assert.equal(started.table, 7, "the next quest unlocks once the one before is done");
+  // A finish that lands after Home still refreshes the quests.
+  let reloads = 0;
+  game.loadQuests = async () => { reloads += 1; };
+  game.roundId = "r1"; game.answers = ["1"]; game.questions = [{ prompt: "1 + 0" }]; game.busy = false;
+  let resolve;
+  game.post = () => new Promise((r) => { resolve = r; });
+  const finishing = game.submitSheet();
+  game.reset();
+  resolve({ results: [], score: 1, total: 1, percent: 100, reward: {} });
+  await finishing;
+  assert.equal(reloads, 1, "quests reload after a late finish");
+  assert.equal(game.view, "home");
+});
+
+// questFetch stubs GET /api/quests/today; each call waits for its own reply.
+function questFetch(context) {
+  const replies = [];
+  context.fetch = () => new Promise((resolve) => {
+    replies.push((data, ok = true) => resolve({ ok, json: async () => data }));
+  });
+  return replies;
+}
+
+const questDay = (day, ...quests) => ({ day, quests, all_done: quests.every((q) => q.done) });
+
+test("tapping a quest from yesterday shows today's quests instead of starting it", async () => {
+  const { game, context } = loadGame();
+  game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+  const old = { id: 1, idx: 0, kind: "math", focus: "frac", grade: 3, label: "Fractions", done: false };
+  game.quests = questDay("2026-09-28", old);
+  const replies = questFetch(context);
+  let started = 0;
+  game.pickMath = async () => { started += 1; };
+  const tap = game.startQuest(old);
+  assert.equal(game.busy, true, "a second tap is ignored while the trail is checked");
+  replies[0](questDay("2026-09-29", { ...old, id: 4, focus: "mul" }));
+  await tap;
+  assert.equal(started, 0);
+  assert.equal(game.quests.day, "2026-09-29");
+  assert.ok(game.error);
+  assert.equal(game.busy, false);
+});
+
+test("a quest starts with what the server offers now, and not after the child left", async () => {
+  const { game, context } = loadGame();
+  game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+  const q = { id: 2, idx: 1, kind: "spelling", focus: "review", grade: 3, label: "Words I keep missing", done: false };
+  game.quests = questDay("2026-09-28", q);
+  const replies = questFetch(context);
+  const started = [];
+  game.pickSpelling = async (focus) => { started.push(focus); };
+  let tap = game.startQuest(q);
+  replies[0](questDay("2026-09-28", { ...q, focus: "mixed" }));
+  await tap;
+  assert.deepEqual(started, ["mixed"]);
+  tap = game.startQuest(game.quests.quests[0]);
+  game.openSpelling();
+  replies[1](questDay("2026-09-28", q));
+  await tap;
+  assert.deepEqual(started, ["mixed"], "a late reply must not start a round on another screen");
+  assert.equal(game.busy, false);
+});
+
+test("leaving Home drops a quest round that is still loading", async () => {
+  for (const [kind, focus, leave, view] of [["math", "mul", "openSpelling", "spelling-pick"], ["spelling", "mixed", "openMath", "math-pick"], ["math", "mul", "openPlay", "play-pick"], ["math", "mul", "openTables", "tables-pick"]]) {
+    const { game } = loadGame();
+    game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+    const q = { id: 1, idx: 0, kind, focus, grade: 2, label: "Quest", done: false }; // picked before a regrade
+    game.quests = questDay("2026-09-28", q);
+    game.loadQuests = async () => true;
+    let reply;
+    const posted = new Promise((sent) => {
+      game.post = () => { sent(); return new Promise((resolve) => { reply = resolve; }); };
+    });
+    const tap = game.startQuest(q);
+    await posted;
+    game[leave]();
+    assert.equal(game.busy, false);
+    reply({ round_id: "r1", sheet_id: "s1", questions: [{ prompt: "1 × 2" }], words: [{ word: "cat", sentence: "The cat sat.", clue: "pet" }] });
+    await tap;
+    assert.equal(game.view, view, `${leave} must stay on screen`);
+    assert.deepEqual([game.grade, game.spellingGrade], [3, 3], "the quest's grade must not carry over");
+  }
+});
+
+test("a slow older quest reply cannot reopen a finished quest", async () => {
+  const { game, context } = loadGame();
+  const q = { id: 1, idx: 0, kind: "math", focus: "mul", grade: 3, label: "Multiply mix", done: false };
+  const replies = questFetch(context);
+  const older = game.loadQuests();
+  const newer = game.loadQuests();
+  replies[1](questDay("2026-09-28", { ...q, done: true }));
+  assert.equal(await newer, true);
+  replies[0](questDay("2026-09-28", q));
+  assert.equal(await older, false);
+  assert.equal(game.quests.quests[0].done, true);
+  const failing = game.loadQuests();
+  const latest = game.loadQuests();
+  replies[3](questDay("2026-09-28", { ...q, done: true }));
+  await latest;
+  replies[2]({ error: "old failure" }, false);
+  await failing;
+  assert.equal(game.questsError, "", "an old failure must not show over a newer reply");
+});
+
+test("Home reloads quests when the page becomes visible again", () => {
+  const { game, context } = loadGame();
+  const listeners = {};
+  context.window.addEventListener = () => {};
+  context.document.addEventListener = (name, fn) => { listeners[name] = fn; };
+  game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+  let loads = 0;
+  game.loadQuests = async () => { loads += 1; };
+  game.init();
+  assert.equal(loads, 1);
+  context.document.visibilityState = "hidden";
+  listeners.visibilitychange();
+  assert.equal(loads, 1);
+  context.document.visibilityState = "visible";
+  listeners.visibilitychange();
+  assert.equal(loads, 2);
+  game.view = "math-play";
+  listeners.visibilitychange();
+  assert.equal(loads, 2, "a round in progress is left alone");
+});
+
+test("a times-table quest plays the full table even when Beginner is selected", async () => {
+  const { game } = loadGame();
+  game.child = { id: 1, nickname: "Nova", grade: 3, round: 10 };
+  const q = { id: 1, idx: 0, kind: "math", focus: "tables", table: 7, grade: 3, label: "Times tables: 7s", done: false };
+  game.quests = questDay("2026-09-28", q);
+  game.loadQuests = async () => true;
+  game.tableBeginner = true;
+  game.tableOrdered = false;
+  let sent;
+  game.post = async (url, body) => { sent = body; return { sheet_id: "s1", questions: [{ prompt: "1 × 7" }] }; };
+  await game.startQuest(q);
+  assert.equal(sent.count, 12);
+  assert.equal(sent.ordered, true);
+  assert.equal("table_mode" in sent, false);
 });
 
 test("beginner and full normalize table counts independently of other math", async () => {
